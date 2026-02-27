@@ -1,4 +1,4 @@
-# groupoverview
+# Gruppen und Geschlecht zählen und Gruppenübersicht
 Automatische Zählung von Geschlecht und Gruppen auf Index + Gruppenübersicht. Zudem werden Charaktere und Spieler gezählt. Gäste können von der Übersicht ausgeschlossen werden. Das Avatar für Gäste oder wenn eins fehlt ist noavatar.png. Dies muss wenn in der Datei angepasst werden, wenn es bei euch anders heißt.
 <br /> <br />
 
