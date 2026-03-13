@@ -1,5 +1,6 @@
 # Gruppen und Geschlecht zählen und Gruppenübersicht
-Automatische Zählung von Geschlecht und Gruppen auf Index + Gruppenübersicht. Zudem werden Charaktere und Spieler gezählt. Gäste können von der Übersicht ausgeschlossen werden. Das Avatar für Gäste oder wenn eins fehlt ist noavatar.png. Dies muss wenn in der Datei angepasst werden, wenn es bei euch anders heißt.
+Automatische Zählung von Geschlecht und Gruppen auf Index + Gruppenübersicht. Zudem werden Charaktere und Spieler gezählt. Gäste können von der Übersicht ausgeschlossen werden. Das Avatar für Gäste oder wenn eins fehlt ist noavatar.png. Dies muss wenn in der Datei angepasst werden, wenn es bei euch anders heißt.  
+Bitte gibt als Standardauswahl für das Geschlecht entweder **Keine Auswahl** oder **keine Auswahl** an. Beide Varianten werden im Plugin abgefangen. Habt ihr etwas anderes, müsst ihr es in der Datei abändern.
 <br /> <br />
 
 ## neue Templates
