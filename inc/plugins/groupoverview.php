@@ -332,10 +332,10 @@ function groupoverview_index()
 
     $count_charas = $lang->sprintf($lang->groupoverview_charas, $charas_count);
 
-        // Geschlecht auszählen
+    // Geschlecht auszählen
     // hol erstmal alle Möglichen Geschlechter
     $get_genders = $db->fetch_field($db->query("SELECT type 
-    FROM ".TABLE_PREFIX."profilefields 
+    FROM " . TABLE_PREFIX . "profilefields 
     WHERE fid = {$gender_fid}"), "type");
     $genders = explode("\n", $get_genders);
 
@@ -345,6 +345,10 @@ function groupoverview_index()
     $gender_fid = "fid" . $gender_fid;
 
     foreach ($genders as $gender) {
+        if ($gender == "keine Angabe" or $gender == "Keine Angabe") {
+            continue;
+        }
+        
         $gendercounter = 0;
         // zähle die Geschlechter
         $query = $db->query("SELECT *
