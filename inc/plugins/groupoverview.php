@@ -14,10 +14,10 @@ function groupoverview_info()
         "website" => "",
         "author" => "Ales",
         "authorsite" => "https://github.com/Ales12",
-        "version" => "2.0",
+        "version" => "1.0",
         "guid" => "",
         "codename" => "",
-        "compatibility" => "*"
+        "compatibility" => "18*"
     );
 }
 
@@ -28,7 +28,7 @@ function groupoverview_install()
     $setting_group = array(
         'name' => 'groupoverview',
         'title' => 'Einstellung für die Gruppen- und Geschlechterübersicht',
-        'description' => 'Hier kannst du Einstellen, welche Gruppen ausgelesen werden sollen, ob Spieler mit ausgezählt werden und Gäste die Gesamtübersicht ansehen können.',
+        'description' => 'This is my plugin and it does some things',
         'disporder' => 5, // The order your setting group will display
         'isdefault' => 0
     );
@@ -95,7 +95,7 @@ function groupoverview_install()
         'title' => 'groupoverview',
         'template' => $db->escape_string('<html>
 <head>
-<title>{$mybb->settings[\'bbname\']} - {$group_bread}</title>
+<title>{$mybb->settings[\'bbname\']} - {$group_title}</title>
 {$headerinclude}
 </head>
 <body>
@@ -171,7 +171,6 @@ function groupoverview_install()
         'dateline' => TIME_NOW
     );
     $db->insert_query("templates", $insert_array);
-
     $css = array(
         'name' => 'groupoverview.css',
         'tid' => 10,
@@ -261,7 +260,7 @@ function groupoverview_uninstall()
         update_theme_stylesheet_list($theme['tid']);
     }
 
-    $db->delete_query("templates", "title LIKE '%groupoverview%'");
+    $db->delete_query("templates", "title IN ('groupoverview','groupoverview_bit','groupoverview_gender','groupoverview_group','groupoverview_index')");
 
     // Don't forget this
     rebuild_settings();
@@ -285,232 +284,155 @@ function groupoverview_deactivate()
 
 $plugins->add_hook("index_start", "groupoverview_index");
 
+function groupoverview_ids($value)
+{
+    return array_values(array_unique(array_filter(array_map('intval', explode(',', (string)$value)), function ($id) {
+        return $id > 0;
+    })));
+}
+
+function groupoverview_selected_groups()
+{
+    global $db, $mybb;
+    $setting = (string)($mybb->settings['groupoverview_groups'] ?? '');
+    $ids = groupoverview_ids($setting);
+    if ($setting !== '-1' && !$ids) { return array(); }
+    $where = $setting === '-1' ? '' : 'gid IN (' . implode(',', $ids) . ')';
+    $query = $db->simple_select('usergroups', 'gid,title,namestyle', $where, array('order_by' => 'title'));
+    $groups = array();
+    while ($row = $db->fetch_array($query)) {
+        $groups[(int)$row['gid']] = $row;
+    }
+    if ($setting !== '-1') {
+        $ordered = array();
+        foreach ($ids as $id) {
+            if (isset($groups[$id])) { $ordered[$id] = $groups[$id]; }
+        }
+        return $ordered;
+    }
+    return $groups;
+}
+
 function groupoverview_index()
 {
     global $db, $templates, $mybb, $lang, $groupoverview_index;
-
-    // Sprachdatei laden
+    $groupoverview_index = $groupoverview_group = $groupoverview_gender = $count_player = '';
     $lang->load('groupoverview');
 
-    // Einstellung, ob man User zählen soll und welche ausgeschlossen sind
-    $yes_count_user = $mybb->settings['groupoverview_player'];
-    $excluded_uid = $mybb->settings['groupoverview_excluded'];
-
-    // Geschlechtsfid ziehen
-    $gender_fid = $mybb->settings['groupoverview_gender'];
-
-    // Gruppen und Gruppenfarben
-    $groups = $mybb->settings['groupoverview_groups'];
-    $groupcolours = $mybb->settings['groupoverview_groupcolors'];
-
-    // Spieler auszählen 
-    if ($yes_count_user == 1) {
-        $count_users = 0;
-        $query = $db->query("SELECT COUNT(*) AS count
-    from " . TABLE_PREFIX . "users
-    where as_uid = 0
-    and uid not in ($excluded_uid)
-    ");
-
-        while ($get_count = $db->fetch_array($query)) {
-            $count_users = $get_count['count'];
-        }
-
+    $excluded_uid = groupoverview_ids($mybb->settings['groupoverview_excluded'] ?? '');
+    $where = $excluded_uid ? 'uid NOT IN (' . implode(',', $excluded_uid) . ')' : '';
+    $yes_count_user = !empty($mybb->settings['groupoverview_player']);
+    $has_switcher = $yes_count_user && $db->field_exists('as_uid', 'users');
+    $columns = 'COUNT(*) AS charas';
+    if ($has_switcher) {
+        $columns .= ', COALESCE(SUM(CASE WHEN as_uid = 0 THEN 1 ELSE 0 END), 0) AS players';
+    }
+    $totals = $db->fetch_array($db->simple_select('users', $columns, $where));
+    $charas_count = (int)($totals['charas'] ?? 0);
+    $count_charas = $lang->sprintf($lang->groupoverview_charas, $charas_count);
+    if ($yes_count_user) {
+        $count_users = $has_switcher ? (int)($totals['players'] ?? 0) : $charas_count;
         $count_player = $lang->sprintf($lang->groupoverview_player, $count_users);
     }
 
-    // Charaktere zählen
-    $charas_count = 0;
-    $query = $db->query("SELECT COUNT(*) AS count
-    from " . TABLE_PREFIX . "users
-    where uid not in ($excluded_uid)
-    ");
-
-    while ($get_count = $db->fetch_array($query)) {
-        $charas_count = $get_count['count'];
+    // Gruppen und Geschlechter wie bisher unabhängig von ausgeschlossenen UIDs zählen.
+    $gender_id = (int)($mybb->settings['groupoverview_gender'] ?? 0);
+    $gender_fid = 'fid' . $gender_id;
+    if ($gender_id > 0 && $db->field_exists($gender_fid, 'userfields')) {
+        $type = (string)$db->fetch_field($db->simple_select('profilefields', 'type', "fid = {$gender_id}"), 'type');
+        $genders = preg_split('/\r\n|\n|\r/', $type);
+        array_shift($genders);
+        $gender_counts = array();
+        $query = $db->query("SELECT uf.{$gender_fid} AS gender, COUNT(*) AS total
+            FROM " . TABLE_PREFIX . "users u
+            INNER JOIN " . TABLE_PREFIX . "userfields uf ON u.uid = uf.ufid
+            GROUP BY uf.{$gender_fid}");
+        while ($row = $db->fetch_array($query)) {
+            $gender_counts[(string)$row['gender']] = (int)$row['total'];
+        }
+        $gender_template = $templates->get('groupoverview_gender');
+        foreach ($genders as $gender) {
+            $gender = trim($gender);
+            if ($gender === '') { continue; }
+            $gendercounter = $gender_counts[$gender] ?? 0;
+            $count_gender = $lang->sprintf($lang->groupoverview_count, $gendercounter, htmlspecialchars_uni($gender));
+            eval("\$groupoverview_gender .= \"" . $gender_template . "\";");
+        }
     }
 
-    $count_charas = $lang->sprintf($lang->groupoverview_charas, $charas_count);
-
-    // Geschlecht auszählen
-    // hol erstmal alle Möglichen Geschlechter
-    $get_genders = $db->fetch_field($db->query("SELECT type 
-    FROM " . TABLE_PREFIX . "profilefields 
-    WHERE fid = {$gender_fid}"), "type");
-    $genders = explode("\n", $get_genders);
-
-    // Einmal das select rausnehmen
-    array_shift($genders);
-
-    $gender_fid = "fid" . $gender_fid;
-
-    foreach ($genders as $gender) {
-        if ($gender == "keine Angabe" or $gender == "Keine Angabe") {
-            continue;
+    $groups = groupoverview_selected_groups();
+    if ($groups) {
+        $group_counts = array();
+        $query = $db->query("SELECT usergroup, COUNT(*) AS total FROM " . TABLE_PREFIX . "users
+            WHERE usergroup IN (" . implode(',', array_keys($groups)) . ") GROUP BY usergroup");
+        while ($row = $db->fetch_array($query)) {
+            $group_counts[(int)$row['usergroup']] = (int)$row['total'];
         }
-        
-        $gendercounter = 0;
-        // zähle die Geschlechter
-        $query = $db->query("SELECT *
-    FROM " . TABLE_PREFIX . "users u
-    LEFT JOIN " . TABLE_PREFIX . "userfields uf
-    on (u.uid = uf.ufid)
-    ");
-
-        while ($count = $db->fetch_array($query)) {
-            if ($count[$gender_fid] == $gender) {
-                $gendercounter++;
-            }
-
+        $group_template = $templates->get('groupoverview_group');
+        foreach ($groups as $group => $row) {
+            $group_count = $group_counts[$group] ?? 0;
+            $groupname = htmlspecialchars_uni($row['title']);
+            $count_group = $lang->sprintf($lang->groupoverview_count, $group_count, $groupname);
+            $groupcolors = $row['namestyle'] ?: '{username}';
+            $count_group = str_replace('{username}', $count_group, $groupcolors);
+            eval("\$groupoverview_group .= \"" . $group_template . "\";");
         }
-
-        $count_gender = $lang->sprintf($lang->groupoverview_count, $gendercounter, $gender);
-
-        eval ("\$groupoverview_gender .= \"" . $templates->get("groupoverview_gender") . "\";");
     }
-
-
-    // Gruppen :D erstmal alle Gruppen auslesen
-    $select_groups = explode(",", $groups);
-
-    foreach ($select_groups as $group) {
-
-        $group_count = 0;
-        // Gruppennamen raussuchen :D
-
-        $groupname = $db->fetch_field($db->simple_select("usergroups", "title", "gid = {$group}"), "title");
-
-        $count_groups = $db->query("SELECT COUNT(*) AS count
-        FROM " . TABLE_PREFIX . "users
-        where usergroup = {$group}
-        ");
-
-        while ($count = $db->fetch_array($count_groups)) {
-            $group_count = $count['count'];
-        }
-
-        $count_group = $lang->sprintf($lang->groupoverview_count, $group_count, $groupname);
-
-        // Gruppenfarben :D
-
-        $groupcolors = $db->fetch_field($db->simple_select("usergroups", "namestyle", "gid = {$group}"), "namestyle");
-
-        $count_group = str_replace('{username}', $count_group, $groupcolors);
-
-        eval ("\$groupoverview_group .= \"" . $templates->get("groupoverview_group") . "\";");
-    }
-
-    eval ("\$groupoverview_index = \"" . $templates->get("groupoverview_index") . "\";");
-
+    eval("\$groupoverview_index = \"" . $templates->get('groupoverview_index') . "\";");
 }
 
 $plugins->add_hook('misc_start', 'groupoverview');
 
-// In the body of your plugin
 function groupoverview()
 {
-    global $mybb, $templates, $db, $lang, $header, $headerinclude, $footer, $theme, $lang;
+    global $mybb, $templates, $db, $lang, $header, $headerinclude, $footer, $theme;
+    if ($mybb->get_input('action') !== 'groupoverview') { return; }
     $lang->load('groupoverview');
 
-    if ($mybb->get_input('action') == 'groupoverview') {
-
-        $allowguests = $mybb->settings['groupoverview_guests'];
-
-        if ($allowguests == 0 && $mybb->user['uid'] == 0) {
-            error_no_permission();
-        }
-
-
-        // Spieler Fid ziehen :D
-        $player_fid = "fid" . $mybb->settings['groupoverview_player'];
-
-        // groupid aus dem Link ziehen
-        $group = $mybb->get_input('group');
-
-        $row = $db->fetch_array($db->simple_select("usergroups", "*", "gid='{$group}'"));
-
-        $group_title = $row['title'];
-
-        $group_bread = $lang->sprintf($lang->groupoverview_bread, $group_title);
-
-        add_breadcrumb($group_bread, "misc.php?action=groupoverview");
-
-        // Multipage aufbauen
-        $select = $db->query("SELECT COUNT(*) AS charas
-        FROM " . TABLE_PREFIX . "users u
-        LEFT JOIN " . TABLE_PREFIX . "userfields uf
-        ON u.uid = uf.ufid
-        WHERE u.usergroup = '{$group}'
-        ORDER BY username ASC");
-
-        $count = $db->fetch_field($select, "charas");
-        $perpage = 12;
-        $page = intval($mybb->input['page']);
-
-        if ($page) {
-            $start = ($page - 1) * $perpage;
-        } else {
-            $start = 0;
-            $page = 1;
-        }
-        $end = $start + $perpage;
-        $lower = $start + 1;
-        $upper = $end;
-        if ($upper > $count) {
-            $upper = $count;
-        }
-
-        $url = "{$mybb->settings['bburl']}/misc.php?action=groupoverview&group={$group}";
-
-
-        $multipage = multipage($count, $perpage, $page, $url);
-
-        // Charaktere auslesen
-        $select = $db->query("SELECT *
-        FROM " . TABLE_PREFIX . "users u
-        LEFT JOIN " . TABLE_PREFIX . "userfields uf
-        ON u.uid = uf.ufid
-        WHERE u.usergroup = '{$group}'
-        ORDER BY username ASC LIMIT $start, $perpage  ");
-
-        while ($row = $db->fetch_array($select)) {
-            $player = "";
-            $regdate = "";
-            $lastvisit = "";
-
-            $username = format_name($row['username'], $row['usergroup'], $row['displaygroup']);
-            $user = build_profile_link($username, $row['uid']);
-
-
-            if (!empty($row[$player_fid])) {
-                $player = $row[$player_fid];
-            } else {
-                $player = "k/A";
-            }
-            $player = $lang->sprintf($lang->groupoverview_playby, $player);
-
-            if (empty($row['avatar']) or $mybb->user['uid'] == '0') {
-                $user_ava = "<img src='{$theme['imgdir']}/noavatar.png'>";
-            } else {
-                $user_ava = "<img src='{$row['avatar']}'>";
-            }
-
-            $row['regdate'] = date("d.m.Y", $row['regdate']);
-            $row['lastvisit'] = date("d.m.Y", $row['lastvisit']);
-
-            $regdate = $lang->sprintf($lang->groupoverview_reg, $row['regdate']);
-            $lastvisit = $lang->sprintf($lang->groupoverview_lastseen, $row['lastvisit']);
-
-            eval ("\$user_bit .= \"" . $templates->get("groupoverview_bit") . "\";");
-        }
-
-        // wenn es noch keine Accounts gibt, gib an, dass es noch nichts zum gucken gibt.
-        if (empty($user_bit)) {
-            $user_bit = $lang->groupoverview_no_charas;
-        }
-
-        // Using the misc_help template for the page wrapper
-        eval ("\$page = \"" . $templates->get("groupoverview") . "\";");
-        output_page($page);
+    if (empty($mybb->settings['groupoverview_guests']) && empty($mybb->user['uid'])) {
+        error_no_permission();
     }
+    $group = $mybb->get_input('group', MyBB::INPUT_INT);
+    $groups = groupoverview_selected_groups();
+    if (!isset($groups[$group])) {
+        error_no_permission();
+    }
+    $group_title = htmlspecialchars_uni($groups[$group]['title']);
+    $group_bread = $lang->sprintf($lang->groupoverview_bread, $group_title);
+    add_breadcrumb($group_bread, "misc.php?action=groupoverview&group={$group}");
+
+    $player_fid = 'fid' . (int)($mybb->settings['groupoverview_nick'] ?? 0);
+    $has_player_field = $db->field_exists($player_fid, 'userfields');
+    $count = (int)$db->fetch_field($db->simple_select('users', 'COUNT(*) AS charas', "usergroup = {$group}"), 'charas');
+    $perpage = 12;
+    $page = max(1, min(max(1, (int)ceil($count / $perpage)), $mybb->get_input('page', MyBB::INPUT_INT)));
+    $start = ($page - 1) * $perpage;
+    $url = "misc.php?action=groupoverview&group={$group}";
+    $multipage = multipage($count, $perpage, $page, $url);
+    $user_bit = '';
+
+    // Profilfelder bleiben für bestehende, individuell angepasste Templates verfügbar.
+    $select = $db->query("SELECT u.*, uf.* FROM " . TABLE_PREFIX . "users u
+        LEFT JOIN " . TABLE_PREFIX . "userfields uf ON u.uid = uf.ufid
+        WHERE u.usergroup = {$group}
+        ORDER BY u.username ASC LIMIT {$start}, {$perpage}");
+    $bit_template = $templates->get('groupoverview_bit');
+    while ($row = $db->fetch_array($select)) {
+        $username = format_name(htmlspecialchars_uni($row['username']), $row['usergroup'], $row['displaygroup']);
+        $user = build_profile_link($username, (int)$row['uid']);
+        $player = $has_player_field && !empty($row[$player_fid]) ? htmlspecialchars_uni($row[$player_fid]) : 'k/A';
+        $player = $lang->sprintf($lang->groupoverview_playby, $player);
+
+        $avatar_url = empty($row['avatar']) || empty($mybb->user['uid'])
+            ? $theme['imgdir'] . '/noavatar.png' : $row['avatar'];
+        $user_ava = '<img src="' . htmlspecialchars_uni($avatar_url) . '" alt="" />';
+        $row['regdate'] = date('d.m.Y', (int)$row['regdate']);
+        $row['lastvisit'] = date('d.m.Y', (int)$row['lastvisit']);
+        $regdate = $lang->sprintf($lang->groupoverview_reg, $row['regdate']);
+        $lastvisit = $lang->sprintf($lang->groupoverview_lastseen, $row['lastvisit']);
+        eval("\$user_bit .= \"" . $bit_template . "\";");
+    }
+    if ($user_bit === '') { $user_bit = $lang->groupoverview_no_charas; }
+    eval("\$page = \"" . $templates->get('groupoverview') . "\";");
+    output_page($page);
 }
